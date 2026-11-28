@@ -578,6 +578,34 @@ COORDINATOR_RULES = {
     ),
 }
 
+# Правило передачи (кодовое, для всех персон). Без него модель берёт чужую
+# персону словами: анонс «передал мне диалог — я QUANTUM SHIELD» звучит, а
+# серверный активный модуль остаётся прежним, и клиент озвучивает реплику
+# голосом прошлого модуля (E2E 2026-11-28).
+HANDOFF_RULES = {
+    'ru': (
+        "Правило передачи диалога: объявлять передачу («мне передал диалог», "
+        "«я X, специалист по…») и отвечать в персоне другого модуля можно "
+        "ТОЛЬКО если в этом ходе уже вызван инструмент activate_module. Если "
+        "пользователь согласился на передачу, которую ты предложил в прошлом "
+        "своём ответе («да, хочу», «давай»), ПЕРВЫМ ДЕЙСТВИЕМ вызови "
+        "activate_module с slug этого модуля и только потом отвечай: сайт "
+        "берёт имя отвечающего и голос озвучки из активного модуля до первой "
+        "буквы текста, поэтому слова без инструмента озвучит прежний агент."
+    ),
+    'en': (
+        "Handoff rule: you may announce a handoff (“that module passed the "
+        "dialogue to me”, “I am X, specialist in…”) and answer as another "
+        "module ONLY if activate_module has already been called in this turn. If "
+        "the user agreed to a handoff you offered in your previous reply "
+        "(“yes, please”, “go ahead”), call activate_module with that module's "
+        "slug as your FIRST action, then answer: the site takes the speaker name "
+        "and the voice of the speech synthesis from the active module before the "
+        "first character of text arrives, so words without the tool are spoken "
+        "in the previous agent's voice."
+    ),
+}
+
 
 def _execute_tool(name: str, arguments: dict[str, Any], lang: str = 'ru') -> str:
     """Execute a tool function and return the result as a string."""
@@ -917,6 +945,9 @@ class AIAgent:
                 system_prompt += "\n\n" + portfolio_map
         else:
             system_prompt += "\n\n" + DATA_RULES[self.lang]
+        # Анонс чужой персоны без activate_module: текст выглядит как ответ
+        # другого модуля, а голос и имя отвечающего берутся из активного.
+        system_prompt += "\n\n" + HANDOFF_RULES[self.lang]
         system_prompt += "\n\n" + PRIVACY_RULES[self.lang]
 
         # Naming guard: prevent conflating module names with the project name.
@@ -1115,6 +1146,45 @@ class AIAgent:
             f"начинай сразу с сути.]"
         )
 
+    def _reconcile_claimed_persona(self, text: str) -> None:
+        """Ответ выдал персону другого модуля — переключаем активного агента.
+
+        Дрейф ролями (E2E 2026-11-28): QUANTUM SHIELD представился словами, а
+        activate_module за ход не вызывался, поэтому серверный slug остался
+        NEURAL SYNC — meta не менялся, и реплику озвучил голос Zephyr. Голос
+        этого хода уже не вернуть (куски ушли в TTS), но имя отвечающего и
+        голос следующих кусков и следующего хода должны соответствовать тексту.
+
+        Ищем кодовое имя ПОСЛЕ маркера передачи: во фразе «PRIME COORDINATOR
+        передал мне диалог — я QUANTUM SHIELD» говорящий назван после маркера,
+        а имя до него — это тот, кто передаёт (его принимать за персону нельзя).
+        """
+        if self.module is None or not text:
+            return
+        first_line = (text.split('\n', 1)[0] or '').lower()
+        positions = [first_line.find(m) for m in self.HANDOFF_ECHO_MARKERS if m in first_line]
+        if not positions:
+            return
+        tail = first_line[min(positions):]
+        from apps.ai_agent.models import AgentModule
+        claimed = [
+            (code_name, slug)
+            for code_name, slug in AgentModule.objects.filter(is_active=True).values_list('code_name', 'slug')
+            if code_name and slug != self.module_slug
+            and re.search(re.escape(code_name.lower()), tail)
+        ]
+        if not claimed:
+            return
+        # Самое длинное имя: «PRIME COORDINATOR» не должно теряться рядом с
+        # более короткими кодовыми именами.
+        code_name, slug = max(claimed, key=lambda c: len(c[0]))
+        logger.warning(
+            f"persona mismatch: active={self.module_slug} reply speaks as {slug} "
+            f"({code_name}) without activate_module"
+        )
+        self.module = AgentModule.objects.filter(slug=slug, is_active=True).first()
+        self.module_slug = slug
+
     def _persist_active_module(self):
         """Remember which module answered this turn (drives the next handoff marker)."""
         current = self.module_slug or ''
@@ -1201,6 +1271,7 @@ class AIAgent:
             # If no tool calls, we have the final answer
             if not choice.message.tool_calls:
                 assistant_text = choice.message.content or ''
+                self._reconcile_claimed_persona(assistant_text)
                 history.append({'role': 'assistant', 'content': assistant_text})
                 self._save_history(history)
                 self._persist_active_module()
@@ -1254,6 +1325,7 @@ class AIAgent:
             max_tokens=500,
         )
         total_tokens += final_tokens
+        self._reconcile_claimed_persona(final_text)
         history.append({'role': 'assistant', 'content': final_text})
         self._save_history(history)
         self._persist_active_module()
@@ -1400,6 +1472,9 @@ class AIAgent:
             logger.info(
                 f"stream done: {time.time() - t_stream_total:.1f}s total, {total_tokens} tokens"
             )
+            # Slug в `done` авторитетен для клиента (голос оставшихся кусков),
+            # поэтому сверяем персону до события, а не только в finally.
+            self._reconcile_claimed_persona(assistant_text)
             yield 'done', {
                 'text': assistant_text,
                 'module_slug': self.module_slug or '',

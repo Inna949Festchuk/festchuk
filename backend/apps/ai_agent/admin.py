@@ -27,6 +27,17 @@ class AgentModuleAdmin(admin.ModelAdmin):
         }),
     )
     readonly_fields = ['created_at', 'updated_at']
+    # Подсказка задаётся здесь, а не в help_text модели: правка help_text
+    # потянула бы миграцию, а смысл поля (список редактируется только тут)
+    # нужно видеть ровно в той форме, где его правят.
+    help_texts = {
+        'routing_keywords': (
+            'Термины через запятую: упоминание в сообщении переключает чат на '
+            'этот модуль. Это единственный редактируемый список ключевиков — '
+            'повторный seed_modules его не затирает; пусто = стартовые значения '
+            'из apps/ai_agent/services/routing.py.'
+        ),
+    }
 
 
 @admin.register(DocumentEmbedding)

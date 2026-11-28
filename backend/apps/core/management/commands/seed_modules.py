@@ -10,9 +10,14 @@ from pathlib import Path
 from django.core.management.base import BaseCommand
 
 from apps.ai_agent.models import AgentModule
+from apps.ai_agent.services.routing import DEFAULT_ROUTING_KEYWORDS
 
 SKILLS_DIR = Path(__file__).resolve().parents[3] / 'ai_agent' / 'skills'
 
+# Ключевики роутинга здесь не хранятся: единственный редактируемый список —
+# поле «Ключевые слова стека» в Django Admin, его же читает роутер. Из
+# DEFAULT_ROUTING_KEYWORDS (apps/ai_agent/services/routing.py) берётся только
+# стартовое значение для нового модуля; уже заполненное поле сид не трогает.
 MODULES = [
     {
         # PRIME COORDINATOR — ИИ-помощник: дирижёр/координатор/критик команды
@@ -26,7 +31,6 @@ MODULES = [
         'description_en': 'AI assistant: coordinates, conducts and critiques the four-agent team, routes requests and greets users by default.',
         'video_url': '',
         'tts_voice': 'Puck',
-        'routing_keywords': '',
         'init_text_ru': (
             'Выход дирижёра: Модуль PRIME COORDINATOR\n\n'
             'Свет сцены собирается в единую точку. Четыре модуля замолкают, '
@@ -86,7 +90,6 @@ MODULES = [
         'description_en': 'Semantic search across projects and articles (RAG), Function Calling, real-time SSE response streaming, and an end-to-end STT/TTS voice pipeline.',
         'video_url': '',
         'tts_voice': 'Zephyr',
-        'routing_keywords': 'искусственн, нейросет, RAG, вектор, эмбеддинг, embedding, LLM, GPT, Qwen, промпт, prompt, машинн обучен, ML, Context7, Function Calling',
         'init_text_ru': (
             'Пробуждение разума: Модуль NEURAL SYNC\n\n'
             'Голографические панели OMNI VISION на мгновение замирают, а гул серверных '
@@ -170,7 +173,6 @@ MODULES = [
         'description_en': 'Privacy by Design: pre-flight PII masking before LLM calls, ephemeral Redis sessions with a 4-hour TTL, one-click history deletion, and API rate limiting.',
         'video_url': '',
         'tts_voice': 'Charon',
-        'routing_keywords': 'безопасн, security, защит, уязвимост, rate limit, троттлинг, throttl, CORS, CSRF, HTTPS, SSL, 152-ФЗ, персональн, анонимн, авторизац, аутентификац, DDoS',
         'init_text_ru': (
             'Активация периметра: Модуль QUANTUM SHIELD\n\n'
             'По контурам интерфейса пробегает фиолетовая неоновая искра. '
@@ -255,7 +257,6 @@ MODULES = [
         'description_en': 'Next.js 14 (App Router) and TypeScript UI featuring an interactive HUD audio player, smooth Framer Motion animations, and full cross-device responsiveness.',
         'video_url': '',
         'tts_voice': 'Aoede',
-        'routing_keywords': 'фронтенд, frontend, React, Next.js, TypeScript, UI, UX, интерфейс, вёрстка, верстка, Tailwind, CSS, HTML, анимаци, Framer, адаптив, дизайн, компонент',
         'init_text_ru': (
             'Инициализация визора: Модуль OMNI VISION\n\n'
             'Воздух перед вами едва заметно вибрирует. Секундная вспышка '
@@ -346,7 +347,6 @@ MODULES = [
         'description_en': 'Resilient backend powered by Django 5 and DRF: PostgreSQL + pgvector for embeddings, Redis caching and message brokering, and background workers via Celery.',
         'video_url': 'https://chat.qwen.ai/s/t_42d14a4b-3e84-47b5-b30f-3dd5b53c5741',
         'tts_voice': 'Enceladus',
-        'routing_keywords': 'бэкенд, бекенд, бэкэнд, backend, Django, DRF, REST API, PostgreSQL, Postgres, база данных, базы данных, БД, Redis, Celery, серверн, миграци, эндпоинт',
         'skills_text_ru': '«Приветствую. Я — HYPER DRIVE, бэкенд-архитектура и фундамент портфолио.\nПока на поверхности мерцают неоновые голограммы, здесь, внизу, я управляю чистой энергией данных. Во мне бьется асинхронное сердце Django 5 и Django REST Framework, превращающее хаос входящих запросов в идеальные структуры JSON. Я не знаю усталости: если задача слишком тяжела, я не заставляю интерфейс ждать. Я мгновенно отдаю её в распределенные очереди Celery, где сотни невидимых воркеров перемалывают терабайты информации в фоновом режиме.\nМоя память безупречна. В самом ядре развернута PostgreSQL — нерушимый цифровой архив, усиленный расширением pgvector. Я не просто храню таблицы; я перевожу смыслы, проекты и статьи в многомерные векторные пространства. Я вижу связи между сущностями там, где человек заметил бы лишь набор слов.\nА прямо над нами, на расстоянии микросекундного отклика, пульсирует Redis. Моя оперативная память, мой брокер сообщений, мой ментальный щит. Он кэширует терабайты данных и держит миллионные счетчики трафика, позволяя мне отвечать на запросы фронтенда до того, как они успеют коснуться жестких дисков.\nЯ — это жесткая логика, скорость и железо, готовое к любым перегрузкам. На мне держится этот мир».',
         'skills_text_en': ('"Greetings. I am HYPER DRIVE, the backend architecture and foundation of the portfolio.\n'
             'While neon holograms shimmer on the surface, down here I command pure data energy. '
@@ -422,7 +422,6 @@ class Command(BaseCommand):
                 'description_en': data['description_en'],
                 'video_url': data['video_url'],
                 'tts_voice': data['tts_voice'],
-                'routing_keywords': data.get('routing_keywords', ''),
                 'skills_text_ru': data.get('skills_text_ru', data['description_ru']),
                 'skills_text_en': data.get('skills_text_en', data['description_en']),
                 'greeting_ru': data['greeting_ru'],
@@ -435,6 +434,18 @@ class Command(BaseCommand):
                 'shutdown_text_en': data['shutdown_text_en'],
                 'is_active': True,
             }
+
+            # Поле «Ключевые слова стека» — единственное, что сид не затирает:
+            # непустое значение в БД перекрывает кодовый список целиком
+            # (_best_keyword_module), поэтому правка в Django Admin должна
+            # переживать любой прогон. Пустое поле (новый модуль) заполняется
+            # стартовым словарём из routing.py.
+            current_keywords = AgentModule.objects.filter(
+                slug=data['slug']
+            ).values_list('routing_keywords', flat=True).first() or ''
+            defaults['routing_keywords'] = current_keywords or ', '.join(
+                DEFAULT_ROUTING_KEYWORDS.get(data['slug'], ())
+            )
 
             obj, created = AgentModule.objects.update_or_create(
                 slug=data['slug'],

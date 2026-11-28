@@ -155,8 +155,9 @@ class ChatMessageView(APIView):
 
         # The UI pins module_slug to the module the chat was opened from.
         # The deterministic routing layer may override it (a named module,
-        # stack keywords, or "пока"/"assistant" back to the coordinator).
-        effective_slug = resolve_module_slug(user_message, module_slug)
+        # agreement with a handoff the previous reply offered, stack keywords,
+        # or "пока"/"assistant" back to the coordinator).
+        effective_slug = resolve_module_slug(user_message, module_slug, session.last_assistant_text())
         agent = AIAgent(session, lang=lang, module_slug=effective_slug)
         try:
             response_text, tokens_used = agent.process_message(user_message)
@@ -232,7 +233,9 @@ class ChatMessageStreamView(APIView):
         user_message, pii_types = mask_pii(user_message)
         _pii_counters(pii_types)
 
-        effective_slug = resolve_module_slug(user_message, module_slug)
+        # Персона определяется ДО создания агента: slug уходит в SSE `meta`
+        # раньше первого `delta`, а голос TTS берётся именно из него.
+        effective_slug = resolve_module_slug(user_message, module_slug, session.last_assistant_text())
         agent = AIAgent(session, lang=lang, module_slug=effective_slug)
 
         def event_stream():

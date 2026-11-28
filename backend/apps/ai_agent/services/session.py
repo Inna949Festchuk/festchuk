@@ -49,6 +49,19 @@ class RedisSession:
             'created_at': timezone.now().isoformat(),
         }, settings.CHAT_SESSION_TTL)
 
+    def last_assistant_text(self) -> str:
+        """Последняя реплика ассистента — для шага «согласие на передачу».
+
+        Состояние «агент предложил позвать другой модуль» читаем из самой
+        истории: отдельных ключей в Redis нет, и оно само исчезает, когда
+        ответ перестаёт предлагать передачу.
+        """
+        history = cache.get(f'chat_history:{self.session_id}') or []
+        for message in reversed(history):
+            if message.get('role') == 'assistant':
+                return message.get('content') or ''
+        return ''
+
     def __str__(self):
         return f"Session {self.session_id[:8]}..."
 
