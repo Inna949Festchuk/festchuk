@@ -8,6 +8,7 @@ import {
   removePartMarkers,
   spellIdentifiers,
   stripPartMarker,
+  stripServiceNotes,
 } from './ttsText';
 
 // Strip markdown for voice synthesis: tables become comma-separated pauses,
@@ -16,9 +17,11 @@ export function stripMarkdownForTTS(text: string): string {
   // Служебный маркер части — не текст ответа: голос не должен его читать, и в
   // интро таблиц он попадать не может. Снимаем до остальных правил: голый
   // «[ПРОДОЛЖИТЬ]» ни одним markdown-правилом не задевается, а хвост куска
-  // чистим на случай маркера, пришедшего не целиком.
+  // чистим на случай маркера, пришедшего не целиком. Так же и со служебной
+  // пометкой истории, которую модель иногда цитирует в продолжении (A9):
+  // снимаем её до markdown-правил, пока скобки литерала целы.
   const base = stripPartMarker(
-    removePartMarkers(text)
+    stripServiceNotes(removePartMarkers(text))
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/```[\s\S]*$/g, ' ')
     .replace(/`([^`]*)`/g, '$1')

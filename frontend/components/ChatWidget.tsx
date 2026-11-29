@@ -22,7 +22,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import {createTTSChunker, feedAllToChunks} from '../lib/ttsChunker';
-import {stripPartMarker} from '../lib/ttsText';
+import {stripPartMarker, stripServiceNotes} from '../lib/ttsText';
 import {Link} from '@/i18n/navigation';
 
 interface Message {
@@ -312,11 +312,12 @@ export default function ChatWidget() {
         if (!msgId) return;
         const id = msgId;
         const snapshot = fullText;
-        // Служебный маркер части («[ПРОДОЛЖИТЬ]») приходит дельтами и до
-        // бэкенда ещё не срезан, поэтому на экране его прячем здесь. В чанкер
-        // уходит сырой snapshot: позиции `consumed` привязаны к нему, а из
-        // озвучки маркер снимает собственный стриппер.
-        const shown = stripPartMarker(snapshot);
+        // Служебный маркер части («[ПРОДОЛЖИТЬ]») и процитированная моделью
+        // служебная пометка истории приходят дельтами и до реза бэкендом ещё
+        // видны, поэтому на экране их прячем здесь. В чанкер уходит сырой
+        // snapshot: позиции `consumed` привязаны к нему, а из озвучки обе строки
+        // снимает собственный стриппер.
+        const shown = stripPartMarker(stripServiceNotes(snapshot));
         setMessages((prev) =>
           prev.map((m) => (m.id === id ? {...m, content: shown} : m)),
         );
@@ -406,10 +407,11 @@ export default function ChatWidget() {
               finished = true;
               stopFlush();
               // done.text is authoritative (reconciles any lost deltas). Бэкенд
-              // срезает служебный маркер части из done.text, но при обрыве дельт
-              // текстом становится накопленный fullText — прячем маркер и здесь,
-              // чтобы он не попал ни на экран, ни в озвучку.
-              const text = stripPartMarker(data.text || fullText || t('errNoResponse'));
+              // срезает служебный маркер части и эхо пометки истории из done.text,
+              // но при обрыве дельт текстом становится накопленный fullText —
+              // прячем обе строки и здесь, чтобы они не попали ни на экран, ни
+              // в озвучку.
+              const text = stripPartMarker(stripServiceNotes(data.text || fullText || t('errNoResponse')));
               const slug = data.module_slug ?? finalSlug;
               const cut = !!data.truncated;
               if (msgId) {

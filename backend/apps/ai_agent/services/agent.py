@@ -631,9 +631,13 @@ LONG_FORM_RULES = {
         "видит): по ней интерфейс предлагает продолжить. Ставь {marker} ТОЛЬКО "
         "если материал правда не закончен — у целого ответа никакой метки быть "
         "не должно. Сам не дописывай в конец «Продолжить?» и не перечисляй, что "
-        "ещё не рассказано: о продолжении спросит сайт. Если в истории диалога "
-        "после текста стоит служебная пометка в квадратных скобках ([{note}] или "
-        "[{part_note}]), этот текст НЕ был показан целиком: не утверждай, что он "
+        "ещё не рассказано: о продолжении спросит сайт. О незавершённости "
+        "прошлого ответа в истории стоит ОТДЕЛЬНОЕ служебное сообщение, сразу "
+        "после того ответа: «Служебная пометка к ответу выше: {part_note}» либо "
+        "«...: {note}». Это не часть твоего ответа и не текст для пользователя: "
+        "никогда не переноси такую строку в свой ответ — ни целиком, ни в "
+        "скобках, ни перефразированной; в ответе её быть не может. Если такая "
+        "пометка стоит, тот текст НЕ был показан целиком: не утверждай, что он "
         "уже написан или отправлен, а по просьбе («продолжи», «продолжай», "
         "«давай») продолжай ровно с места обрыва, не повторяя уже сказанное, и "
         "если материал снова не помещается — снова поставь {marker}. Продолжение "
@@ -651,9 +655,13 @@ LONG_FORM_RULES = {
         "offers to continue. Use {marker} ONLY if the material really is "
         "unfinished — a complete answer must carry no marker at all. Do not append "
         "“Continue?” yourself and do not list what is still missing: the site asks "
-        "about the continuation. If the dialogue history carries a bracketed "
-        "service marker ([{note}] or [{part_note}]) after a text, that text was "
-        "NOT delivered in full: never claim it has already been written or sent — "
+        "about the continuation. About an unfinished previous reply the history "
+        "carries a SEPARATE service message right after that reply: “Service "
+        "marker of the reply above: {part_note}” or “...: {note}”. It is not part "
+        "of your answer and not user-facing text: never move such a line into "
+        "your answer — not verbatim, not in brackets, not paraphrased; it cannot "
+        "appear in a reply at all. If that marker is present, the text was NOT "
+        "delivered in full: never claim it has already been written or sent — "
         "on a request (“continue”, “go on”) resume exactly at the cut-off point "
         "without repeating what was already said, and if the material does not fit "
         "again, put {marker} again. Continuing your own part is NOT a handoff: "
@@ -782,7 +790,7 @@ def _split_part_marker(text: str) -> tuple[str, bool]:
 
 
 def _history_note(truncated: bool, part: bool, lang: str) -> str:
-    """Service note appended to the Redis copy of the answer (never shown in UI).
+    """Service note kept in its own field of the Redis history record (never shown).
 
     Two different notes: a cut by the token limit and a part the model stopped at
     by choice. The model needs to know its previous text was partial, but not
@@ -795,16 +803,80 @@ def _history_note(truncated: bool, part: bool, lang: str) -> str:
     return ''
 
 
-def _history_text(text: str, note: str) -> str:
-    """Text as stored in the Redis history (never shown in the UI).
+def _history_record(text: str, note: str) -> dict:
+    """assistant-запись истории: тело реплики чистое, пометка — отдельным полем.
 
-    An unfinished answer is marked for the model only: without the marker the
-    next turn reads its own cut-off reply as a finished article and answers
-    «the article is already written» (incident 2026-11-29).
+    Пометка об незавершённости обязательна: без неё следующий ход читает
+    оборванный текст как законченную статью и отвечает «статья уже написана»
+    (инцидент 2026-11-29). Приклеенная к телу (старый формат) она стала частью
+    того, что модель видит как собственную реплику, и в ходе-продолжении
+    переносилась в ответ дословно (расхождение A9) — поэтому поле отдельно, а в
+    контекст модели она проектируется отдельным system-сообщением.
     """
-    if not note:
-        return text
-    return f'{text}\n\n[{note}]'
+    record = {'role': 'assistant', 'content': text}
+    if note:
+        record['note'] = note
+    return record
+
+
+# Литералы служебных пометок — то, что модель может процитировать из своей
+# прошлой реплики. Срезается точным совпадением строки (внешние квадратные
+# скобки факультативны: в старом формате они были частью склейки), без
+# эвристики по словам — markdown-ссылка («[README](/docs/readme/)») целиком с
+# литералом не совпадёт.
+SERVICE_NOTE_LITERALS: tuple[str, ...] = (
+    PART_NOTE['ru'], PART_NOTE['en'],
+    TRUNCATION_NOTE['ru'], TRUNCATION_NOTE['en'],
+)
+
+
+def _strip_service_notes(text: str) -> tuple[str, str]:
+    """Вырезает процитированные служебные пометки из текста ответа.
+
+    Возвращает (чистый_текст, первую найденную пометку; '' если пометок не
+    было). Флаг `truncated` вызывающий код по найденной пометке НЕ меняет:
+    значителен только настоящий сигнал (finish=='length' или маркер части),
+    иначе текст снова начнёт противоречить своему флагу (A9).
+    """
+    if not text:
+        return text, ''
+    found = ''
+    kept: list[str] = []
+    changed = False
+    for line in text.split('\n'):
+        bare = line.strip()
+        if bare.startswith('[') and bare.endswith(']'):
+            bare = bare[1:-1].strip()
+        if bare in SERVICE_NOTE_LITERALS:
+            found = found or bare
+            changed = True
+            continue
+        kept.append(line)
+    if not changed:
+        return text, ''
+    return '\n'.join(kept).strip(), found
+
+
+def _service_note_marker(note: str, lang: str) -> str:
+    """Служебная пометка реплики — отдельным system-сообщением сразу за ней.
+
+    Тот же приём recency, что у маркеров смены персоны: сведения о состоянии
+    идут внутрь истории рядом с текстом, которого касаются, но вне реплики
+    модели — иначе она считает их своей фразой и цитирует (A9).
+    """
+    if lang == 'en':
+        return (
+            f"[SERVICE MARKER of the reply above: {note}. This line is the site's "
+            f"note, not part of that reply — never copy it into your answer. That "
+            f"reply was left unfinished: do not claim it was completed or already "
+            f"sent; when asked to continue, resume exactly at the cut-off point.]"
+        )
+    return (
+        f"[Служебная пометка к ответу выше: {note}. Это пометка сайта, а не часть "
+        f"того ответа — никогда не переноси эту строку в свой текст. Тот ответ был "
+        f"закончен не полностью: не утверждай, что он уже написан или отправлен; "
+        f"по просьбе продолжить начинай ровно с места обрыва.]"
+    )
 
 
 def _execute_tool(name: str, arguments: dict[str, Any], lang: str = 'ru') -> str:
@@ -1012,7 +1084,51 @@ class AIAgent:
         history = cache.get(key)
         if not history:
             return []
-        return history[-settings.MAX_CHAT_HISTORY:]
+        return self._normalize_history(history[-settings.MAX_CHAT_HISTORY:])
+
+    def _normalize_history(self, history: list[dict]) -> list[dict]:
+        """Пометки старого формата переносим из тела реплики в поле `note`.
+
+        Формат записи менялся на «чистый content + отдельное поле», а сессии
+        живут до CHAT_SESSION_TTL: в них пометка всё ещё приклеена к тексту, и
+        модель продолжает цитировать её в продолжении (A9). Один прогон на
+        загрузку, повторный — no-op. `truncated` при этом не восстанавливаем:
+        флаг уже отдан клиенту в том ходе, и задним числом менять его нельзя.
+        """
+        normalized: list[dict] = []
+        changed = False
+        for message in history:
+            if message.get('role') == 'assistant' and not message.get('note'):
+                clean, note = _strip_service_notes(message.get('content') or '')
+                if note:
+                    message = {**message, 'content': clean, 'note': note}
+                    changed = True
+            normalized.append(message)
+        if changed:
+            self._save_history(normalized)
+        return normalized
+
+    def _model_messages(self, history: list[dict]) -> list[dict]:
+        """Историю — в сообщения модели: служебное поле реплики = system-маркер.
+
+        Ключ `note` нельзя отдавать API как есть (постороннее поле в сообщении),
+        а в тело реплики пометка не возвращается намеренно. Поэтому реплика с
+        пометкой получает system-сообщение сразу после себя — тот же приём, что
+        у `_handoff_marker`/`_anti_echo_marker`.
+        """
+        messages: list[dict] = []
+        for message in history:
+            messages.append({
+                'role': message.get('role'),
+                'content': message.get('content') or '',
+            })
+            note = message.get('note') or ''
+            if note:
+                messages.append({
+                    'role': 'system',
+                    'content': _service_note_marker(note, self.lang),
+                })
+        return messages
 
     def _save_history(self, history: list[dict]):
         """Save conversation history to Redis with TTL."""
@@ -1435,7 +1551,7 @@ class AIAgent:
         # round answers as the new persona.
         messages = [
             {'role': 'system', 'content': self._build_system_prompt(user_message, context, context7_docs)}
-        ] + history
+        ] + self._model_messages(history)
         logger.info(
             f"prepare: {time.time() - t_prepare:.1f}s "
             f"(system prompt ~{len(messages[0]['content'])} chars, history {len(history) - 1} msgs)"
@@ -1484,6 +1600,13 @@ class AIAgent:
                 truncated = choice.finish_reason == 'length'
                 if truncated:
                     logger.warning("LLM answer truncated by max_tokens (sync path)")
+                # Эхо служебной пометки (A9): в ходе-продолжении модель
+                # переносит строку о незавершённости из своей прошлой реплики в
+                # текст. Срезаем до маркера части: иначе пометка дожила бы до
+                # `done`, истории и озвучки. Флаг truncated по цитате не меняется.
+                assistant_text, echoed_note = _strip_service_notes(assistant_text)
+                if echoed_note:
+                    logger.info(f"stripped echoed service note (sync path): {echoed_note}")
                 # Маркер части: модель остановилась добровольно (finish='stop'),
                 # но материал не закончен — интерфейс обязан предложить
                 # продолжение так же, как при обрезке потолком.
@@ -1492,12 +1615,9 @@ class AIAgent:
                     logger.info("answer ended at a part marker (sync path)")
                 truncated = truncated or part
                 self._reconcile_claimed_persona(assistant_text)
-                history.append({
-                    'role': 'assistant',
-                    'content': _history_text(
-                        assistant_text, _history_note(truncated, part, self.lang)
-                    ),
-                })
+                history.append(_history_record(
+                    assistant_text, _history_note(truncated, part, self.lang)
+                ))
                 self._save_history(history)
                 self._persist_active_module()
                 record_tokens(total_tokens)
@@ -1551,8 +1671,18 @@ class AIAgent:
         ]
         final_text, final_tokens = self.client.chat_completion(messages=final_messages)
         total_tokens += final_tokens
+        # Тот же формат записи, что в основном пути: чистое тело + поле `note`.
+        # Фолбэк-раунд отвечает без finish_reason, поэтому незавершённость здесь
+        # видна только по маркеру части (или по процитированной пометке — она не
+        # должна осесть в истории и удвоиться на следующем ходе).
+        final_text, echoed_note = _strip_service_notes(final_text)
+        if echoed_note:
+            logger.info(f"stripped echoed service note (sync fallback): {echoed_note}")
+        final_text, part = _split_part_marker(final_text)
         self._reconcile_claimed_persona(final_text)
-        history.append({'role': 'assistant', 'content': final_text})
+        history.append(_history_record(
+            final_text, _history_note(False, part, self.lang)
+        ))
         self._save_history(history)
         self._persist_active_module()
         record_tokens(total_tokens)
@@ -1735,6 +1865,13 @@ class AIAgent:
 
             # Ответ целиком — всё показанное за ход, а не только последний раунд.
             assistant_text = ''.join(visible_parts)
+            # Эхо служебной пометки (A9): цитату из своей прошлой реплики режем
+            # первой — иначе она спрячет маркер части и доживёт до `done` и
+            # истории. `truncated` по ней не ставим: настоящего сигнала не было,
+            # и противоречивое состояние A9 вернулось бы в новом виде.
+            assistant_text, echoed_note = _strip_service_notes(assistant_text)
+            if echoed_note:
+                logger.info(f"stripped echoed service note (stream path): {echoed_note}")
             # Служебный маркер части срезаем здесь: в `done` и в историю он попадать
             # не должен. `delta` его уже отдали клиенту — хвост прячет фронтенд,
             # озвучка снимает его в стриппере.
@@ -1769,19 +1906,19 @@ class AIAgent:
             yield 'error', {'error': 'AI service temporarily unavailable'}
         finally:
             if assistant_text:
-                # Пометка об незавершённости уходит только в историю (Redis):
-                # иначе следующий ход считает оборванный текст законченным
-                # ответом. В нормальном пути маркер уже срезан выше, поэтому
-                # повторный срез здесь — no-op; он нужен для обрыва mid-round,
-                # когда в assistant_text ещё лежит сырой текст раунда.
-                stored_text, stored_part = _split_part_marker(assistant_text)
-                history.append({
-                    'role': 'assistant',
-                    'content': _history_text(
-                        stored_text,
-                        _history_note(truncated, part or stored_part, self.lang),
-                    ),
-                })
+                # Пометка об незавершённости уходит только в историю (Redis) и
+                # только отдельным полем: иначе следующий ход считает оборванный
+                # текст законченным ответом, а приклеенная к телу пометка
+                # цитируется моделью в продолжении (A9). В нормальном пути
+                # маркер и эхо уже срезаны выше, поэтому повторный срез здесь —
+                # no-op; он нужен для обрыва mid-round, когда в assistant_text
+                # ещё лежит сырой текст раунда.
+                stored_text, _echoed_note = _strip_service_notes(assistant_text)
+                stored_text, stored_part = _split_part_marker(stored_text)
+                history.append(_history_record(
+                    stored_text,
+                    _history_note(truncated, part or stored_part, self.lang),
+                ))
                 self._save_history(history)
             self._persist_active_module()
             # Токены учитываем здесь: на успехе total_tokens — полный,

@@ -148,7 +148,8 @@
       "Bash(p, *)",
       "Bash(assert *)",
       "Bash(repr)",
-      "Bash(del *)"
+      "Bash(del *)",
+      "mcp__chrome-devtools__evaluate_script"
     ]
   },
   "$version": 4

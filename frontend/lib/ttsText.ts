@@ -100,6 +100,51 @@ export function removePartMarkers(text: string): string {
   return PART_MARKERS.reduce((acc, marker) => acc.split(marker).join(' '), text);
 }
 
+// Служебные пометки истории (PART_NOTE / TRUNCATION_NOTE в agent.py). С 2026-11-29
+// они живут отдельным полем записи и приходят модели отдельным system-сообщением,
+// но история в Redis живёт до TTL и старые записи держат пометку приклеенной к
+// тексту реплики — модель переносит эту строку в продолжение дословно (расхождение
+// A9). Бэкенд режет эхо из `done` и из истории, но `delta` уходят раньше: экран и
+// озвучку чиним здесь. Литералы без скобок — в истории пометка встречалась и голой,
+// и в квадратных скобках, и цитируется моделью тоже по-разному.
+export const SERVICE_NOTES = [
+  'это была первая часть — материал не закончен, продолжения не было',
+  'this was the first part — the material is not finished, it was never continued',
+  'ответ обрезан лимитом токенов — продолжения не было',
+  'the answer was cut off by the token limit — it was never continued',
+];
+
+// Хвостовой префикс пометки режем только достаточно длинный: префиксы — обычная
+// русская фраза («это была первая часть»), и короткий хвост резать опасно, можно
+// съесть конец законного ответа.
+const SERVICE_NOTE_MIN_PREFIX = 20;
+
+export function stripServiceNotes(text: string): string {
+  if (!text) return text;
+  // Полный литерал в любом месте: голый (новое поле note) и в скобках (то, что
+  // показывала старая история и что модель копирует с скобками).
+  let out = text;
+  for (const note of SERVICE_NOTES) {
+    out = out.split(`[${note}]`).join(' ').split(note).join(' ');
+  }
+  // Срез пометки обязан убрать и её пустую строку: иначе маркер части, стоявший
+  // ПЕРЕД пометкой («...[ПРОДОЛЖИТЬ]\n\n[пометка]»), перестаёт быть хвостовым и
+  // stripPartMarker его не найдёт — строка мелькнет на экране до `done`.
+  if (out !== text) out = out.replace(/\s+$/, '');
+  // Хвост: при стриме пометка приходит посимвольно и до реза бэкендом её начало
+  // уже видно на экране и уже может уйти в синтез. Оставшуюся ведущую «[» снимает
+  // stripPartMarker — поэтому порядок вызовов: сначала этот стриппер, затем он.
+  const tail = out.replace(/\s+$/, '');
+  for (const note of SERVICE_NOTES) {
+    for (let n = Math.min(note.length, tail.length); n >= SERVICE_NOTE_MIN_PREFIX; n -= 1) {
+      if (tail.endsWith(note.slice(0, n))) {
+        return tail.slice(0, tail.length - n).replace(/\s+$/, '');
+      }
+    }
+  }
+  return out;
+}
+
 // Идентификаторы с подчёркиваниями синтезатор читает слитно: markdown-стриппер
 // снимает «_» как курсив, и «search_fires» звучит как «searchfires» (замер
 // 2026-11-28). Разбиваем такие токены пробелами, чтобы голос произнёс части

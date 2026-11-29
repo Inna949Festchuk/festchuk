@@ -145,15 +145,20 @@ def _history():
 
 
 def test_truncation_flag_when_cut_by_token_limit(make_agent):
-    """finish_reason='length' → truncated в done и служебная пометка в истории."""
+    """finish_reason='length' → truncated в done и служебная пометка в истории.
+
+    Пометка — отдельное поле записи: приклеенная к телу она читается моделью
+    как часть её собственной реплики и цитируется в продолжении (A9).
+    """
     agent = make_agent([_text_round('Фронтенд: киберпанк в', finish='length')])
 
     done = _done(_events(agent))
 
     assert done['truncated'] is True
     assert done['text'] == 'Фронтенд: киберпанк в'
-    stored = _history()[-1]['content']
-    assert TRUNCATION_NOTE['ru'] in stored
+    record = _history()[-1]
+    assert record['content'] == 'Фронтенд: киберпанк в'
+    assert record['note'] == TRUNCATION_NOTE['ru']
 
 
 def test_no_truncation_marker_when_answer_finished(make_agent):
@@ -163,9 +168,9 @@ def test_no_truncation_marker_when_answer_finished(make_agent):
     done = _done(_events(agent))
 
     assert done['truncated'] is False
-    stored = _history()[-1]['content']
-    assert stored == 'Полный ответ.'
-    assert TRUNCATION_NOTE['ru'] not in stored
+    record = _history()[-1]
+    assert record['content'] == 'Полный ответ.'
+    assert 'note' not in record
 
 
 def test_part_marker_marks_unfinished_part_and_is_stripped(make_agent):
@@ -182,10 +187,10 @@ def test_part_marker_marks_unfinished_part_and_is_stripped(make_agent):
 
     assert done['truncated'] is True
     assert done['text'] == 'Первая часть статьи.'
-    stored = _history()[-1]['content']
-    assert PART_NOTE['ru'] in stored
-    assert PART_MARKER['ru'] not in stored
-    assert TRUNCATION_NOTE['ru'] not in stored
+    record = _history()[-1]
+    assert record['content'] == 'Первая часть статьи.'
+    assert record['note'] == PART_NOTE['ru']
+    assert PART_MARKER['ru'] not in record['content']
 
 
 def test_part_marker_of_other_language_also_stripped(make_agent):
@@ -213,14 +218,12 @@ def test_history_note_distinguishes_cut_from_part(make_agent):
     """Пометки разные: обрезанный потолком текст и часть по решению модели —
     модель должна знать, что текст неполный, но не то, что его оборвали."""
     _events(make_agent([_text_round('Часть текста.', finish='length')]))
-    cut_note = _history()[-1]['content']
+    cut_note = _history()[-1].get('note')
     _events(make_agent([_text_round(f'Часть текста.\n\n{PART_MARKER["ru"]}')]))
-    part_note = _history()[-1]['content']
+    part_note = _history()[-1].get('note')
 
-    assert TRUNCATION_NOTE['ru'] in cut_note
-    assert PART_NOTE['ru'] not in cut_note
-    assert PART_NOTE['ru'] in part_note
-    assert TRUNCATION_NOTE['ru'] not in part_note
+    assert cut_note == TRUNCATION_NOTE['ru']
+    assert part_note == PART_NOTE['ru']
 
 
 def test_en_history_marker_follows_ui_language(make_agent):
@@ -229,7 +232,100 @@ def test_en_history_marker_follows_ui_language(make_agent):
 
     _events(agent)
 
-    assert TRUNCATION_NOTE['en'] in _history()[-1]['content']
+    assert _history()[-1]['note'] == TRUNCATION_NOTE['en']
+
+
+def test_echoed_part_note_is_stripped_from_answer_and_history(make_agent):
+    """A9: модель цитирует пометку из своей прошлой реплики — эхо режется, флаг не трогается.
+
+    Строка в теле ответа не значит, что ответ обрезан: `truncated` ставится
+    только по настоящему сигналу (finish=='length' или маркер части), иначе
+    противоречие «незаконченный текст с флагом целого» вернётся с другой стороны.
+    """
+    agent = make_agent([_text_round(f'Вторая часть статьи.\n\n[{PART_NOTE["ru"]}]')])
+
+    done = _done(_events(agent))
+
+    assert done['truncated'] is False
+    assert done['text'] == 'Вторая часть статьи.'
+    record = _history()[-1]
+    assert record['content'] == 'Вторая часть статьи.'
+    assert 'note' not in record
+
+
+def test_note_is_stripped_before_part_marker(make_agent):
+    """Порядок реза: пометка стоит ДО маркера части — маркер всё равно находится.
+
+    Обратный порядок (сначала маркер) оставил бы в тексте «...[пометка]»:
+    `_split_part_marker` смотрит на самый конец строки.
+    """
+    agent = make_agent(
+        [_text_round(f'Первая часть.\n\n[{PART_NOTE["ru"]}]\n\n{PART_MARKER["ru"]}')]
+    )
+
+    done = _done(_events(agent))
+
+    assert done['truncated'] is True
+    assert done['text'] == 'Первая часть.'
+    record = _history()[-1]
+    assert record['content'] == 'Первая часть.'
+    assert record['note'] == PART_NOTE['ru']
+
+
+def test_prose_about_parts_is_not_stripped(make_agent):
+    """Срез только по точному совпадению строки: похожая проза остаётся в ответе."""
+    answer = 'Это была первая часть плана — продолжения не было по другой причине.'
+    agent = make_agent([_text_round(answer)])
+
+    done = _done(_events(agent))
+
+    assert done['text'] == answer
+    assert 'note' not in _history()[-1]
+
+
+def test_model_messages_project_note_as_system_message(make_agent):
+    """Поле `note` не уезжает в API ни телом реплики, ни посторонним ключом.
+
+    Иначе (A9) модель читает пометку как собственную фразу и переносит её в
+    продолжение; а неизвестное поле сообщения RouterAI отвергает/молча игнорирует.
+    """
+    agent = make_agent([])
+    history = [
+        {'role': 'user', 'content': 'напиши статью'},
+        {'role': 'assistant', 'content': 'Первая часть.', 'note': PART_NOTE['ru']},
+        {'role': 'assistant', 'content': 'Целый ответ.', 'tokens_used': 120},
+    ]
+
+    messages = agent._model_messages(history)
+
+    assert messages[1] == {'role': 'assistant', 'content': 'Первая часть.'}
+    assert messages[2]['role'] == 'system'
+    assert PART_NOTE['ru'] in messages[2]['content']
+    assert messages[3] == {'role': 'assistant', 'content': 'Целый ответ.'}
+    assert all('note' not in message and 'tokens_used' not in message for message in messages)
+
+
+def test_legacy_history_note_moved_to_field_on_load(make_agent):
+    """Записи старого формата чинятся при загрузке: сессии живут до TTL 4 часа.
+
+    Пока пометка приклеена к телу, модель продолжает цитировать её в
+    продолжении, поэтому нормализация обязательна и обязана быть идемпотентной.
+    """
+    cache.set(
+        HISTORY_KEY,
+        [
+            {'role': 'user', 'content': 'напиши статью'},
+            {'role': 'assistant', 'content': f'Первая часть.\n\n[{PART_NOTE["ru"]}]'},
+        ],
+        60,
+    )
+    agent = make_agent([])
+
+    history = agent._load_history()
+
+    assert history[-1]['content'] == 'Первая часть.'
+    assert history[-1]['note'] == PART_NOTE['ru']
+    assert agent._load_history() == history
 
 
 def test_last_round_hint_only_in_final_tool_round(make_agent):
@@ -328,7 +424,9 @@ def test_sync_path_marks_truncated_answer(make_agent, monkeypatch):
 
     assert text == 'Фронтенд: киберпанк в'
     assert tokens == 1000
-    assert TRUNCATION_NOTE['ru'] in _history()[-1]['content']
+    record = _history()[-1]
+    assert record['content'] == 'Фронтенд: киберпанк в'
+    assert record['note'] == TRUNCATION_NOTE['ru']
 
 
 def test_sync_path_strips_part_marker(make_agent, monkeypatch):
@@ -350,11 +448,12 @@ def test_sync_path_strips_part_marker(make_agent, monkeypatch):
     )
 
     text, _tokens = agent.process_message('напиши статью')
-    stored = _history()[-1]['content']
+    record = _history()[-1]
 
     assert text == 'Первая часть.'
-    assert PART_NOTE['ru'] in stored
-    assert PART_MARKER['ru'] not in stored
+    assert record['content'] == 'Первая часть.'
+    assert record['note'] == PART_NOTE['ru']
+    assert PART_MARKER['ru'] not in record['content']
 
 
 def test_long_form_rules_teach_the_part_marker(settings):
