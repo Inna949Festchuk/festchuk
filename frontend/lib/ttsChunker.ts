@@ -2,12 +2,23 @@
 // тестируется в node вместе с ttsText.ts). Вынесено из ChatWidget.tsx, чтобы
 // реальный код чанкера можно было прогнать в node при проверке density-cut.
 
-import {findDenseLatinSpan, normalizeTtsLanguage, spellIdentifiers} from './ttsText';
+import {
+  findDenseLatinSpan,
+  normalizeTtsLanguage,
+  removePartMarkers,
+  spellIdentifiers,
+  stripPartMarker,
+} from './ttsText';
 
 // Strip markdown for voice synthesis: tables become comma-separated pauses,
 // code blocks are dropped, emphasis markers removed.
 export function stripMarkdownForTTS(text: string): string {
-  const base = text
+  // Служебный маркер части — не текст ответа: голос не должен его читать, и в
+  // интро таблиц он попадать не может. Снимаем до остальных правил: голый
+  // «[ПРОДОЛЖИТЬ]» ни одним markdown-правилом не задевается, а хвост куска
+  // чистим на случай маркера, пришедшего не целиком.
+  const base = stripPartMarker(
+    removePartMarkers(text)
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/```[\s\S]*$/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
@@ -22,7 +33,8 @@ export function stripMarkdownForTTS(text: string): string {
     .replace(/^[ \t]*\|.*$/gm, ' ')
     // Tab-separated "tables" (model occasionally emits them): lines with
     // several tabs are table rows, not prose.
-    .replace(/^[ \t]*(?:[^\n]*\t){2,}[^\n]*$/gm, ' ');
+    .replace(/^[ \t]*(?:[^\n]*\t){2,}[^\n]*$/gm, ' '),
+  );
   // Identifiers must be spaced BEFORE the emphasis strip below: «_» is a
   // markdown marker for the stripper but part of a name for the voice
   // («search_fires» → «searchfires» without this). Done after fences, links

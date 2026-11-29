@@ -231,7 +231,10 @@ ROUTERAI_LLM_TEMPERATURE = float(os.getenv('ROUTERAI_LLM_TEMPERATURE', '0.3'))
 ROUTERAI_LLM_REASONING_ENABLED = os.getenv('ROUTERAI_LLM_REASONING_ENABLED', 'false') == 'true'
 # Output is the expensive side (plus: ~193 RUB/1M) and long markdown answers
 # also slow generation down. Brevity is additionally enforced in the prompt.
-ROUTERAI_LLM_MAX_TOKENS = int(os.getenv('ROUTERAI_LLM_MAX_TOKENS', '1000'))
+# 500 (~1200 знаков) — решение Константина 2026-11-29: потолок урезан вдвое,
+# чтобы ответ был компактным. Развёрнутый материал при этом отдаётся частями
+# (служебный маркер части + строка «Продолжить?» в UI), а не обрубается.
+ROUTERAI_LLM_MAX_TOKENS = int(os.getenv('ROUTERAI_LLM_MAX_TOKENS', '500'))
 ROUTERAI_EMBEDDINGS_MODEL = os.getenv('ROUTERAI_EMBEDDINGS_MODEL', 'bge-m3')
 # TTS voice names are provider-specific: minimax/speech-* take OpenAI names
 # (alloy/nova/echo) while google/gemini-*-tts take Gemini names (Kore/Puck/Zephyr/...).

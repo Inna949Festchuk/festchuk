@@ -152,6 +152,8 @@
     "errStt2": "⚠️ Speech recognition error.",
     "errMic": "⚠️ No microphone access in the browser.",
     "errSession": "⚠️ Could not connect to the assistant. Please try again.",
+    "truncatedQuestion": "The answer is not finished. Continue?",
+    "continuePrompt": "Continue exactly from where the answer was cut off",
     "privacyNotice": "Not for personal data (contacts and IDs are masked). Messages are processed by external LLMs and auto-deleted after {hours} h. <a>Privacy Policy</a>."
   },
   "privacy": {

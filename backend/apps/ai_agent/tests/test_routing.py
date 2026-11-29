@@ -173,6 +173,22 @@ def test_neutral_message_keeps_pinned_module(seeded_modules):
     assert resolve_module_slug('Доброе утро', 'hyper-drive') == 'hyper-drive'
 
 
+@pytest.mark.parametrize('phrase', [
+    'Продолжай',
+    'Продолжи ровно с места обрыва',
+    'давай дальше',
+])
+def test_continuation_turn_keeps_pinned_module(seeded_modules, phrase):
+    """Ход-продолжение ведёт тот же модуль, чей голос уже звучал.
+
+    Вторая часть обрезанной статьи не должна уходить координатору: в вьюхах
+    закреплённый slug берётся из модуля, отвечавшего в прошлом ходе, если
+    клиент сам его не прислал (E2E 2026-11-29: «Продолжай» после NEURAL SYNC
+    дал ответ PRIME COORDINATOR — другим голосом).
+    """
+    assert resolve_module_slug(phrase, 'neural-sync') == 'neural-sync'
+
+
 def _agent_as(slug: str) -> AIAgent:
     """Агент без конструктора: он поднимает Redis-сессию и RouterAI-клиент.
 

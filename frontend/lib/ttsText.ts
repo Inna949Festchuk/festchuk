@@ -66,6 +66,40 @@ export function normalizeTtsLanguage(text: string, en = false): string {
   return applyConnectives(stripEnglishGlosses(text));
 }
 
+// Служебный маркер «часть не закончена» — парный к PART_MARKER в agent.py.
+// Модель ставит его последней строкой, когда остановилась на первой части
+// длинного ответа: по нему интерфейс предлагает «Продолжить». В тексте ответа
+// и в озвучке маркера быть не должно: бэкенд срезает его из `done.text` и из
+// истории, а здесь — хвост при стриме (до бэкенда он ещё не дошёл) и куски,
+// уходящие в синтез.
+export const PART_MARKERS = ['[ПРОДОЛЖИТЬ]', '[CONTINUE]'];
+
+// Срезаем маркер с конца строки. Проверяем и его префиксы: при стриме приходит
+// только начало маркера («[ПРО»), и показывать его нельзя. Ложных срабатываний
+// нет: любой префикс начинается с «[», а markdown-ссылка («[текст](url)»)
+// квадратной скобкой не оканчивается. Кратковременная потеря ведущей «[» у
+// ещё не дописанной ссылки — косметика, `done` заменяет текст целиком.
+export function stripPartMarker(text: string): string {
+  if (!text) return text;
+  for (const marker of PART_MARKERS) {
+    for (let n = marker.length; n >= 1; n -= 1) {
+      const prefix = marker.slice(0, n);
+      if (text.endsWith(prefix)) {
+        return text.slice(0, text.length - prefix.length).replace(/\s+$/, '');
+      }
+    }
+  }
+  return text;
+}
+
+// Полный маркер в любом месте куска: чанкер режет по концам предложений, и
+// маркер может оказаться целым куском или его серединой — голос читать его не
+// должен. Точное совпадение, без эвристики по словам.
+export function removePartMarkers(text: string): string {
+  if (!text) return text;
+  return PART_MARKERS.reduce((acc, marker) => acc.split(marker).join(' '), text);
+}
+
 // Идентификаторы с подчёркиваниями синтезатор читает слитно: markdown-стриппер
 // снимает «_» как курсив, и «search_fires» звучит как «searchfires» (замер
 // 2026-11-28). Разбиваем такие токены пробелами, чтобы голос произнёс части

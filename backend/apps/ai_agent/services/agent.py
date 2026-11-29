@@ -606,6 +606,206 @@ HANDOFF_RULES = {
     ),
 }
 
+# Правило длинного текста (кодовое, для всех персон). Инцидент 2026-11-29:
+# «напиши статью на две страницы» — все инструментальные раунды ушли на сбор
+# данных, финальный текст дал фолбэк-раунд, а потолок токенов обрезал его
+# посреди предложения. Обрезка нигде не была помечена, поэтому на следующем
+# ходе агент заявил «статья уже сгенерирована в предыдущем ответе».
+# Потолок берём из settings, чтобы правило не расходилось с .env.
+# Строку «Продолжить?» модели ЗАПРЕЩЕНО дописывать самим (2026-11-29, та же
+# история): при настоящем упоре в потолок на неё уже не остаётся токенов, так
+# что она появлялась только там, где текст закончен, — и ответ выглядел
+# незаконченным при finish_reason='stop'. Вопрос о продолжении задаёт интерфейс.
+# О самом факте незавершённости модель сигнализирует служебным маркером
+# (PART_MARKER): по finish_reason его не отличить — добровольная остановка на
+# части и целый ответ оба дают 'stop'.
+LONG_FORM_RULES = {
+    'ru': (
+        "Правило длинного текста: у одного ответа есть технический потолок — "
+        "{limit} токенов генерации (примерно {chars} знаков), две страницы текста "
+        "в него не помещаются. Если просят развёрнутый текст (статью, лонгрид, "
+        "подробный разбор), не пытайся выдать его одним куском: дай первую "
+        "законченную часть — так, чтобы последнее предложение не обрывалось, — "
+        "остальное доскажешь следующим сообщением, а самой последней строкой "
+        "поставь ровно {marker}. Это служебная метка сайта (пользователь её не "
+        "видит): по ней интерфейс предлагает продолжить. Ставь {marker} ТОЛЬКО "
+        "если материал правда не закончен — у целого ответа никакой метки быть "
+        "не должно. Сам не дописывай в конец «Продолжить?» и не перечисляй, что "
+        "ещё не рассказано: о продолжении спросит сайт. Если в истории диалога "
+        "после текста стоит служебная пометка в квадратных скобках ([{note}] или "
+        "[{part_note}]), этот текст НЕ был показан целиком: не утверждай, что он "
+        "уже написан или отправлен, а по просьбе («продолжи», «продолжай», "
+        "«давай») продолжай ровно с места обрыва, не повторяя уже сказанное, и "
+        "если материал снова не помещается — снова поставь {marker}. Продолжение "
+        "своей же части — НЕ передача диалога: отвечай той же персоной, без "
+        "анонсов смены модуля и без activate_module."
+    ),
+    'en': (
+        "Long-form rule: a single answer has a hard ceiling of {limit} generated "
+        "tokens (roughly {chars} characters), so two pages of text do not fit in "
+        "one reply. When asked for a long text (an article, a longread, a detailed "
+        "breakdown), do not force it into one block: give the first complete part "
+        "— the last sentence must not break off — deliver the rest in the next "
+        "message, and put exactly {marker} as the very last line. It is a service "
+        "marker for the site (the user never sees it): it is how the interface "
+        "offers to continue. Use {marker} ONLY if the material really is "
+        "unfinished — a complete answer must carry no marker at all. Do not append "
+        "“Continue?” yourself and do not list what is still missing: the site asks "
+        "about the continuation. If the dialogue history carries a bracketed "
+        "service marker ([{note}] or [{part_note}]) after a text, that text was "
+        "NOT delivered in full: never claim it has already been written or sent — "
+        "on a request (“continue”, “go on”) resume exactly at the cut-off point "
+        "without repeating what was already said, and if the material does not fit "
+        "again, put {marker} again. Continuing your own part is NOT a handoff: "
+        "stay in the same persona, with no switch announcement and no "
+        "activate_module call."
+    ),
+}
+
+# Компактность ответа (кодовое правило, все персоны; решение Константина
+# 2026-11-29 — потолок урезан вдвое, ответ должен остаться содержательным, а не
+# обрубленным). Смысл в том, чтобы модель не пыталась заполнить весь потолок:
+# без этого короткий вопрос превращается в простыню, а развёрнутый ответ
+# упирается в limit и теряет хвост.
+COMPACTNESS_RULES = {
+    'ru': (
+        "Правило компактности: потолок ответа — {limit} токенов (~{chars} знаков), "
+        "и держаться нужно заметно ниже потолка. Обычный вопрос — 2–4 предложения "
+        "или 3–5 коротких пунктов; «как устроено / почему» — примерно до {half} "
+        "знаков; код только если без него не ответить, и не больше 10 строк. Без "
+        "вступлений, пересказа вопроса и итоговых пересказов уже сказанного: одна "
+        "мысль — одна формулировка. Компактность не за счёт содержания: названия, "
+        "цифры, имена файлов, ссылки и конкретные решения обязательны, вода — нет."
+    ),
+    'en': (
+        "Compactness rule: the answer ceiling is {limit} tokens (~{chars} "
+        "characters), and you must stay well below it. A plain question — 2–4 "
+        "sentences or 3–5 short bullets; “how it works / why” — roughly up to "
+        "{half} characters; code only when the answer cannot work without it, and "
+        "no more than 10 lines. No preambles, no restating the question, no "
+        "recap of what you already said: one idea, one phrasing. Compactness "
+        "never cuts content: names, numbers, file names, links and concrete "
+        "decisions are mandatory, filler is not."
+    ),
+}
+
+# Подсказка в результате инструмента последнего разрешённого раунда. Без неё
+# модель продолжает звать инструменты до исчерпания раундов, и финальный ответ
+# отдаёт фолбэк-раунд (инцидент 2026-11-29: четыре раунда ушли на list_* и
+# get_blog_post, «статья» влезла только в обрезанный огрызок).
+LAST_ROUND_HINT = {
+    'ru': (
+        "[Инструментальные раунды исчерпаны: следующим сообщением отвечай только "
+        "текстом, без вызовов инструментов. Ответ по уже полученным данным; "
+        "если он не помещается — первая законченная часть, без вопросов о "
+        "продолжении в конце]"
+    ),
+    'en': (
+        "[Tool rounds are exhausted: your next message must be text only, with no "
+        "tool calls. Answer from the data you already have; if it does not fit, "
+        "give the first complete part — with no closing question about continuing]"
+    ),
+}
+
+# Служебная пометка об обрезке — только в копию истории (Redis), в UI и в `done`
+# она не уходит. Иначе следующий ход читает обрезанный текст как полный.
+TRUNCATION_NOTE = {
+    'ru': 'ответ обрезан лимитом токенов — продолжения не было',
+    'en': 'the answer was cut off by the token limit — it was never continued',
+}
+
+# Маркер незаконченной части (решение Константина 2026-11-29). Модель ставит его
+# ровной строкой в конце ответа, когда сама остановилась на первой части
+# (finish_reason='stop'). Флаг `truncated` строился только по finish=='length',
+# поэтому осознанное деление на части не давало строки «Продолжить?» в UI:
+# лог 2026-11-29 13:28 — 4 tool-раунда, finish=stop, 40387 токенов, truncated=false.
+# Точное совпадение, не эвристика по фразам: срез идёт в done.text, в историю,
+# в озвучку и в рендер при стриме.
+PART_MARKER = {
+    'ru': '[ПРОДОЛЖИТЬ]',
+    'en': '[CONTINUE]',
+}
+PART_NOTE = {
+    'ru': 'это была первая часть — материал не закончен, продолжения не было',
+    'en': 'this was the first part — the material is not finished, it was never continued',
+}
+
+# Установка финального раунда после исчерпания инструментальных. Раньше звучала
+# как «сформулируй КРАТКИЙ ответ» и шла с урезанным max_tokens=500 — любой
+# развёрнутый запрос заведомо превращался в огрызок.
+FINAL_ROUND_INSTRUCTION = {
+    'ru': (
+        'Сформулируй ответ на основе уже полученных данных, без вызовов '
+        'инструментов. Если ответ не помещается целиком — дай первую законченную '
+        'часть; вопросов о продолжении в конце не пиши.'
+    ),
+    'en': (
+        'Give the answer from the data you already have, with no tool calls. '
+        'If it does not fit, give the first complete part — and do not ask about '
+        'continuing at the end.'
+    ),
+}
+
+
+def _long_form_rules(lang: str) -> str:
+    """Long-form rule with the real token ceiling from settings (env-driven)."""
+    limit = settings.ROUTERAI_LLM_MAX_TOKENS
+    return LONG_FORM_RULES[lang].format(
+        limit=limit,
+        chars=int(limit * 2.5),
+        note=TRUNCATION_NOTE[lang],
+        part_note=PART_NOTE[lang],
+        marker=PART_MARKER[lang],
+    )
+
+
+def _compactness_rules(lang: str) -> str:
+    """Compactness rule sized from the real ceiling so it never drifts from .env."""
+    limit = settings.ROUTERAI_LLM_MAX_TOKENS
+    chars = int(limit * 2.5)
+    return COMPACTNESS_RULES[lang].format(
+        limit=limit, chars=chars, half=chars // 2
+    )
+
+
+def _split_part_marker(text: str) -> tuple[str, bool]:
+    """Separates the trailing "part not finished" marker from the answer text.
+
+    Both marker spellings are accepted regardless of the UI language: after a
+    handoff the model may mirror the marker it sees in the shared history.
+    """
+    stripped = text.rstrip()
+    for marker in PART_MARKER.values():
+        if stripped.endswith(marker):
+            return stripped[: -len(marker)].rstrip(), True
+    return text, False
+
+
+def _history_note(truncated: bool, part: bool, lang: str) -> str:
+    """Service note appended to the Redis copy of the answer (never shown in UI).
+
+    Two different notes: a cut by the token limit and a part the model stopped at
+    by choice. The model needs to know its previous text was partial, but not
+    that it was mechanically severed when it decided to split it itself.
+    """
+    if part:
+        return PART_NOTE[lang]
+    if truncated:
+        return TRUNCATION_NOTE[lang]
+    return ''
+
+
+def _history_text(text: str, note: str) -> str:
+    """Text as stored in the Redis history (never shown in the UI).
+
+    An unfinished answer is marked for the model only: without the marker the
+    next turn reads its own cut-off reply as a finished article and answers
+    «the article is already written» (incident 2026-11-29).
+    """
+    if not note:
+        return text
+    return f'{text}\n\n[{note}]'
+
 
 def _execute_tool(name: str, arguments: dict[str, Any], lang: str = 'ru') -> str:
     """Execute a tool function and return the result as a string."""
@@ -953,6 +1153,12 @@ class AIAgent:
         # Naming guard: prevent conflating module names with the project name.
         system_prompt += "\n\n" + NAMING_RULES[self.lang]
 
+        # Long-form guard: real token ceiling + parts instead of a silent cut.
+        system_prompt += "\n\n" + _long_form_rules(self.lang)
+        # Объём ответа держим ниже потолка: иначе развёрнутый запрос упирается в
+        # limit и теряет хвост, а короткий вопрос раздувается до простыни.
+        system_prompt += "\n\n" + _compactness_rules(self.lang)
+
         # Style restatement near the end of the prompt (recency effect).
         system_prompt += "\n\n" + STYLE_RULES[self.lang]
 
@@ -1253,7 +1459,7 @@ class AIAgent:
         total_tokens = 0
         max_tool_rounds = 3
 
-        for _ in range(max_tool_rounds + 1):
+        for _round in range(max_tool_rounds + 1):
             t_round = time.time()
             response = self.client.chat_completion_with_tools(
                 messages=messages,
@@ -1271,8 +1477,27 @@ class AIAgent:
             # If no tool calls, we have the final answer
             if not choice.message.tool_calls:
                 assistant_text = choice.message.content or ''
+                # finish_reason=='length' — генерация упёрлась в потолок токенов.
+                # Раньше такая обрезка не оставляла следа ни в логе, ни в
+                # истории, и следующий ход выдавал обрезанный огрызок за
+                # полностью написанную статью (инцидент 2026-11-29).
+                truncated = choice.finish_reason == 'length'
+                if truncated:
+                    logger.warning("LLM answer truncated by max_tokens (sync path)")
+                # Маркер части: модель остановилась добровольно (finish='stop'),
+                # но материал не закончен — интерфейс обязан предложить
+                # продолжение так же, как при обрезке потолком.
+                assistant_text, part = _split_part_marker(assistant_text)
+                if part:
+                    logger.info("answer ended at a part marker (sync path)")
+                truncated = truncated or part
                 self._reconcile_claimed_persona(assistant_text)
-                history.append({'role': 'assistant', 'content': assistant_text})
+                history.append({
+                    'role': 'assistant',
+                    'content': _history_text(
+                        assistant_text, _history_note(truncated, part, self.lang)
+                    ),
+                })
                 self._save_history(history)
                 self._persist_active_module()
                 record_tokens(total_tokens)
@@ -1299,6 +1524,10 @@ class AIAgent:
                 # не проигрывать tool-раундам в конце контекста.
                 if self._handoff_reminder:
                     result += f' [{self._handoff_reminder}]'
+                # Последний разрешённый раунд: иначе модель зовёт инструменты до
+                # исчерпания лимита, и отвечает фолбэк-раунд с урезанным бюджетом.
+                if _round == max_tool_rounds:
+                    result += f' {LAST_ROUND_HINT[self.lang]}'
 
                 messages.append({
                     'role': 'tool',
@@ -1318,12 +1547,9 @@ class AIAgent:
 
         # If we exit the loop without a final answer, generate one
         final_messages = messages + [
-            {'role': 'user', 'content': 'Сформулируй краткий ответ на основе имеющихся данных.'}
+            {'role': 'user', 'content': FINAL_ROUND_INSTRUCTION[self.lang]}
         ]
-        final_text, final_tokens = self.client.chat_completion(
-            messages=final_messages,
-            max_tokens=500,
-        )
+        final_text, final_tokens = self.client.chat_completion(messages=final_messages)
         total_tokens += final_tokens
         self._reconcile_claimed_persona(final_text)
         history.append({'role': 'assistant', 'content': final_text})
@@ -1354,6 +1580,16 @@ class AIAgent:
         total_tokens = 0
         max_tool_rounds = 3
         assistant_text = ''
+        # Что реально показалось пользователю: текст бывает и в tool-раундах
+        # (модель комментирует вызов), а раньше каждый раунд перезаписывал
+        # assistant_text, и в `done`/историю попадал только текст последнего
+        # раунда — всё показанное выше исчезало из чата и из памяти агента.
+        visible_parts: list[str] = []
+        # finish_reason нигде не читался: обрезка по потолку токенов была
+        # невидимой (инцидент 2026-11-29 — «статья» оборвалась посреди фразы).
+        truncated = False
+        # Модель остановилась на первой части добровольно (маркер в конце текста).
+        part = False
         # Диагностика задержек (та же, что «prepare:» и «LLM round:» в sync-пути):
         # UI ходит только здесь, поэтому без этих строк лог слепой.
         # TTFT — от запуска запроса до первого чанка с контентом/tool-вызовом:
@@ -1367,6 +1603,7 @@ class AIAgent:
                 tool_calls: dict[int, dict] = {}
                 t_first = None
                 round_tokens = 0
+                round_finish = None
                 for chunk in stream:
                     usage = getattr(chunk, 'usage', None)
                     if usage:
@@ -1374,6 +1611,8 @@ class AIAgent:
                         round_tokens = usage.total_tokens or 0
                     if not chunk.choices:
                         continue
+                    if chunk.choices[0].finish_reason:
+                        round_finish = chunk.choices[0].finish_reason
                     if t_first is None:
                         d0 = chunk.choices[0].delta
                         if d0 is not None and (d0.content or d0.tool_calls):
@@ -1394,20 +1633,25 @@ class AIAgent:
                             if tc.function.arguments:
                                 slot['arguments'] += tc.function.arguments
 
-                assistant_text = ''.join(content_parts)
+                round_text = ''.join(content_parts)
+                if round_text:
+                    visible_parts.append(round_text)
+                assistant_text = round_text
                 ttft = (t_first or time.time()) - t_round
                 logger.info(
                     f"LLM round (stream {_round}): TTFT {ttft:.1f}s, "
                     f"round {time.time() - t_round:.1f}s "
-                    f"(~{round_tokens} tokens, tool_calls={len(tool_calls)})"
+                    f"(~{round_tokens} tokens, tool_calls={len(tool_calls)}, "
+                    f"finish={round_finish or 'n/a'})"
                 )
                 if not tool_calls:
+                    truncated = round_finish == 'length'
                     break
 
                 # Tool round: replay the assistant message with its tool_calls
                 messages.append({
                     'role': 'assistant',
-                    'content': assistant_text or None,
+                    'content': round_text or None,
                     'tool_calls': [
                         {
                             'id': tool_calls[i]['id'],
@@ -1436,6 +1680,10 @@ class AIAgent:
                     # Recency-бустер анонса передачи (см. process_message).
                     if self._handoff_reminder:
                         result += f' [{self._handoff_reminder}]'
+                    # Последний разрешённый раунд: иначе модель зовёт инструменты
+                    # до исчерпания лимита, и отвечает фолбэк-раунд.
+                    if _round == max_tool_rounds:
+                        result += f' {LAST_ROUND_HINT[self.lang]}'
                     messages.append({
                         'role': 'tool',
                         'tool_call_id': tc['id'],
@@ -1453,24 +1701,52 @@ class AIAgent:
                         ),
                     }
             else:
-                # Loop exhausted without a final answer — force a short summary
-                # round (mirrors the non-streaming fallback), still streamed.
+                # Loop exhausted without a final answer — force an answer round
+                # (mirrors the non-streaming fallback), still streamed.
                 messages.append({
                     'role': 'user',
-                    'content': 'Сформулируй краткий ответ на основе имеющихся данных.',
+                    'content': FINAL_ROUND_INSTRUCTION[self.lang],
                 })
                 content_parts = []
-                for chunk in self.client.chat_completion_stream(messages=messages, max_tokens=500):
+                round_finish = None
+                # Отдельный отсчёт: t_round относится к последнему tool-раунду и
+                # включал бы время исполнения инструментов. Без этой строки
+                # финальный текстовый раунд в логе не виден вовсе — по нему
+                # невозможно разобрать, чем именно закончился ход.
+                t_fallback = time.time()
+                for chunk in self.client.chat_completion_stream(messages=messages):
                     usage = getattr(chunk, 'usage', None)
                     if usage:
                         total_tokens += usage.total_tokens or 0
+                    if chunk.choices and chunk.choices[0].finish_reason:
+                        round_finish = chunk.choices[0].finish_reason
                     if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                         content_parts.append(chunk.choices[0].delta.content)
                         yield 'delta', {'text': chunk.choices[0].delta.content}
-                assistant_text = ''.join(content_parts)
+                round_text = ''.join(content_parts)
+                if round_text:
+                    visible_parts.append(round_text)
+                truncated = round_finish == 'length'
+                logger.info(
+                    f"LLM round (stream fallback): {time.time() - t_fallback:.1f}s "
+                    f"(tool_calls=0, finish={round_finish or 'n/a'}, "
+                    f"turn ~{total_tokens} tokens)"
+                )
 
+            # Ответ целиком — всё показанное за ход, а не только последний раунд.
+            assistant_text = ''.join(visible_parts)
+            # Служебный маркер части срезаем здесь: в `done` и в историю он попадать
+            # не должен. `delta` его уже отдали клиенту — хвост прячет фронтенд,
+            # озвучка снимает его в стриппере.
+            assistant_text, part = _split_part_marker(assistant_text)
+            truncated = truncated or part
+            if part:
+                logger.info("answer ended at a part marker (stream path)")
+            if truncated:
+                logger.warning("answer unfinished (stream path)")
             logger.info(
                 f"stream done: {time.time() - t_stream_total:.1f}s total, {total_tokens} tokens"
+                + (' (unfinished)' if truncated else '')
             )
             # Slug в `done` авторитетен для клиента (голос оставшихся кусков),
             # поэтому сверяем персону до события, а не только в finally.
@@ -1479,6 +1755,10 @@ class AIAgent:
                 'text': assistant_text,
                 'module_slug': self.module_slug or '',
                 'tokens_used': total_tokens,
+                # Клиент по этому флагу ставит строку «Продолжить»: без него
+                # оборванный ответ неотличим от целого. True и при обрезке
+                # потолком, и при маркере части (модель остановилась сама).
+                'truncated': truncated,
             }
         except Exception as e:
             # Время до сбоя — чтобы таймаут/обрыв провайдера было видно так же
@@ -1489,7 +1769,19 @@ class AIAgent:
             yield 'error', {'error': 'AI service temporarily unavailable'}
         finally:
             if assistant_text:
-                history.append({'role': 'assistant', 'content': assistant_text})
+                # Пометка об незавершённости уходит только в историю (Redis):
+                # иначе следующий ход считает оборванный текст законченным
+                # ответом. В нормальном пути маркер уже срезан выше, поэтому
+                # повторный срез здесь — no-op; он нужен для обрыва mid-round,
+                # когда в assistant_text ещё лежит сырой текст раунда.
+                stored_text, stored_part = _split_part_marker(assistant_text)
+                history.append({
+                    'role': 'assistant',
+                    'content': _history_text(
+                        stored_text,
+                        _history_note(truncated, part or stored_part, self.lang),
+                    ),
+                })
                 self._save_history(history)
             self._persist_active_module()
             # Токены учитываем здесь: на успехе total_tokens — полный,

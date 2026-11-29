@@ -22,6 +22,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import {createTTSChunker, feedAllToChunks} from '../lib/ttsChunker';
+import {stripPartMarker} from '../lib/ttsText';
 import {Link} from '@/i18n/navigation';
 
 interface Message {
@@ -29,6 +30,10 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   timestamp: Date;
+  // Ответ не закончен: либо обрезан потолком токенов, либо модель остановилась
+  // на первой части (служебный маркер). Приходит флагом done.truncated. В
+  // озвучку служебные строки не уходят.
+  truncated?: boolean;
 }
 
 export default function ChatWidget() {
@@ -307,8 +312,13 @@ export default function ChatWidget() {
         if (!msgId) return;
         const id = msgId;
         const snapshot = fullText;
+        // Служебный маркер части («[ПРОДОЛЖИТЬ]») приходит дельтами и до
+        // бэкенда ещё не срезан, поэтому на экране его прячем здесь. В чанкер
+        // уходит сырой snapshot: позиции `consumed` привязаны к нему, а из
+        // озвучки маркер снимает собственный стриппер.
+        const shown = stripPartMarker(snapshot);
         setMessages((prev) =>
-          prev.map((m) => (m.id === id ? {...m, content: snapshot} : m)),
+          prev.map((m) => (m.id === id ? {...m, content: shown} : m)),
         );
         ttsChunker.feed(snapshot);
       };
@@ -366,7 +376,7 @@ export default function ChatWidget() {
               else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
             }
             if (dataLines.length === 0) continue;
-            let data: {text?: string; module_slug?: string; error?: string};
+            let data: {text?: string; module_slug?: string; error?: string; truncated?: boolean};
             try {
               data = JSON.parse(dataLines.join('\n'));
             } catch {
@@ -395,18 +405,22 @@ export default function ChatWidget() {
             } else if (eventName === 'done') {
               finished = true;
               stopFlush();
-              // done.text is authoritative (reconciles any lost deltas)
-              const text = data.text || fullText || t('errNoResponse');
+              // done.text is authoritative (reconciles any lost deltas). Бэкенд
+              // срезает служебный маркер части из done.text, но при обрыве дельт
+              // текстом становится накопленный fullText — прячем маркер и здесь,
+              // чтобы он не попал ни на экран, ни в озвучку.
+              const text = stripPartMarker(data.text || fullText || t('errNoResponse'));
               const slug = data.module_slug ?? finalSlug;
+              const cut = !!data.truncated;
               if (msgId) {
                 const id = msgId;
                 setMessages((prev) =>
-                  prev.map((m) => (m.id === id ? {...m, content: text} : m)),
+                  prev.map((m) => (m.id === id ? {...m, content: text, truncated: cut} : m)),
                 );
               } else {
                 setMessages((prev) => [
                   ...prev,
-                  {id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: new Date()},
+                  {id: crypto.randomUUID(), role: 'assistant', content: text, timestamp: new Date(), truncated: cut},
                 ]);
               }
               setActiveModuleSlug(slug || null);
@@ -765,6 +779,22 @@ export default function ChatWidget() {
                         <span className="whitespace-pre-wrap break-words">{msg.content}</span>
                       )}
                     </div>
+                    {msg.role === 'assistant' && msg.truncated && (
+                      // Вопрос задаёт интерфейс, а не модель: при настоящем упоре
+                      // в потолок токенов строки «Продолжить?» в тексте уже нет.
+                      // Кнопки с рамкой нет — кликабельна сама строка; параллельно
+                      // вторую часть можно попросить текстом или голосом.
+                      // Строки про завершённый ответ нет: обычный ответ и так
+                      // закончен, лишняя подпись в каждом диалоге только шумит.
+                      <button
+                        type="button"
+                        onClick={() => sendMessage(t('continuePrompt'))}
+                        disabled={loading}
+                        className="mt-1.5 px-1 text-left font-mono text-[10px] tracking-[0.14em] text-amber-400/85 hover:text-amber-300 disabled:opacity-40"
+                      >
+                        {t('truncatedQuestion')}
+                      </button>
+                    )}
                   </motion.div>
                 ))}
 

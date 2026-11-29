@@ -157,7 +157,14 @@ class ChatMessageView(APIView):
         # The deterministic routing layer may override it (a named module,
         # agreement with a handoff the previous reply offered, stack keywords,
         # or "пока"/"assistant" back to the coordinator).
-        effective_slug = resolve_module_slug(user_message, module_slug, session.last_assistant_text())
+        # Фолбэк — отвечающий в прошлом ходе модуль из сессии: пустой pin в
+        # запросе не должен сбрасывать диалог к координатору (E2E 2026-11-29:
+        # «Продолжай» после NEURAL SYNC ушёл к PRIME COORDINATOR, и продолжение
+        # статьи читал другой голос).
+        effective_slug = resolve_module_slug(
+            user_message, module_slug or session.active_module_slug,
+            session.last_assistant_text(),
+        )
         agent = AIAgent(session, lang=lang, module_slug=effective_slug)
         try:
             response_text, tokens_used = agent.process_message(user_message)
@@ -235,7 +242,13 @@ class ChatMessageStreamView(APIView):
 
         # Персона определяется ДО создания агента: slug уходит в SSE `meta`
         # раньше первого `delta`, а голос TTS берётся именно из него.
-        effective_slug = resolve_module_slug(user_message, module_slug, session.last_assistant_text())
+        # Фолбэк — модуль, отвечавший в прошлом ходе: «продолжай» не должно
+        # сбрасывать диалог к координатору, иначе вторую часть статьи читает
+        # другой голос (замер 2026-11-29).
+        effective_slug = resolve_module_slug(
+            user_message, module_slug or session.active_module_slug,
+            session.last_assistant_text(),
+        )
         agent = AIAgent(session, lang=lang, module_slug=effective_slug)
 
         def event_stream():
