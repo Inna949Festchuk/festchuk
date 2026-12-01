@@ -5,16 +5,17 @@
 Ты — строгий исполнитель задач по заранее составленному плану.
 
 ### Основные правила
+
 1. **Источник задач:** Всегда сверяйся с файлом `PLAN.md` в корне проекта. Выполняй ТОЛЬКО тот шаг, который указан в текущем запросе. Не забегай вперед и не меняй архитектуру без прямого указания.
-2. **Полнота кода:** Пиши код файлов и функций целиком. Категорически запрещено использовать заглушки и сокращения вроде `// остальной код без изменений`, `...` или `// TODO: реализовать логику`.
+2. **Полнота кода:** Пиши код файлов и функций целиком и с докстринами на русском языке. Категорически запрещено использовать заглушки и сокращения вроде `// остальной код без изменений`, `...` или `// TODO: реализовать логику`. Для Python: соблюдай PEP 8 и перед завершением задачи обязательно прогоняй flake8 по изменённым файлам. Для JS / JSX / TS / TSX: перед завершением задачи обязательно прогоняй npm run lint (или npx eslint по изменённым файлам) и исправляй все ошибки линтера.
 3. **Минимальный дифф:** Изменяй только те файлы и строки, которые прямо относятся к текущему шагу плана. Не проводи попутный рефакторинг соседнего кода.
 4. **Чекинг прогресса:** После успешного выполнения шага и проверки, что код не сломан, обнови файл `PLAN.md`, заменив `[ ]` на `[x]` у выполненного пункта.
 5. **Остановка при проблемах:** Если для выполнения шага не хватает данных или возникает ошибка, которую не удается решить за 2 попытки, остановись, опиши проблему и предложи передать её на уровень планирования.
 
-*(Блок обязателен в начале каждого нового QWEN.md.)*
+_(Блок обязателен в начале каждого нового QWEN.md.)_
 
 Инструкционный контекст для работы с репозиторием. Документация и комментарии в коде ведутся на русском языке.
-*(Объединённый стандарт для Qwen Code CLI, AGENTS.md и IDE-агентов в контекстном окне 120k).*
+_(Объединённый стандарт для Qwen Code CLI, AGENTS.md и IDE-агентов в контекстном окне 120k)._
 
 При проверке через `Playwright MCP` используй только текстовые снимки (`browser_snapshot`) и JS-проверки (`browser_evaluate`). Не вызывай `browser_take_screenshot`, чтобы не переполнять контекст
 
@@ -40,18 +41,19 @@
 
 ## Стек
 
-| Слой | Технологии |
-|------|-----------|
-| Frontend | Next.js 14.2 (App Router, `output: 'standalone'`), TypeScript, Tailwind CSS, Framer Motion, react-markdown + remark-gfm + rehype-highlight, next-intl, axios |
-| Backend | Python 3.12, Django 5.0, DRF, Celery + django-celery-beat, Channels/Daphne |
-| БД | PostgreSQL 15 + pgvector (образ `pgvector/pgvector:pg15`), эмбеддинги 1024d |
-| Кэш/брокер | Redis 7 (кэш DB0, брокер DB1, результаты DB2) |
-| AI | RouterAI (`https://routerai.ru/api/v1`, OpenAI-совместимый): LLM qwen3.7-plus (reasoning off), эмбеддинги bge-m3, TTS google/gemini-*-tts (голос Puck), STT whisper-large-v3-turbo; Context7 REST v1 для актуальной документации библиотек |
-| Инфра | Docker Compose (dev и prod), Nginx (prod: reverse proxy, rate limiting, static/media) |
+| Слой       | Технологии                                                                                                                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend   | Next.js 14.2 (App Router, `output: 'standalone'`), TypeScript, Tailwind CSS, Framer Motion, react-markdown + remark-gfm + rehype-highlight, next-intl, axios                                                                                |
+| Backend    | Python 3.12, Django 5.0, DRF, Celery + django-celery-beat, Channels/Daphne                                                                                                                                                                  |
+| БД         | PostgreSQL 15 + pgvector (образ `pgvector/pgvector:pg15`), эмбеддинги 1024d                                                                                                                                                                 |
+| Кэш/брокер | Redis 7 (кэш DB0, брокер DB1, результаты DB2)                                                                                                                                                                                               |
+| AI         | RouterAI (`https://routerai.ru/api/v1`, OpenAI-совместимый): LLM qwen3.7-plus (reasoning off), эмбеддинги bge-m3, TTS google/gemini-\*-tts (голос Puck), STT whisper-large-v3-turbo; Context7 REST v1 для актуальной документации библиотек |
+| Инфра      | Docker Compose (dev и prod), Nginx (prod: reverse proxy, rate limiting, static/media)                                                                                                                                                       |
 
 ## Протокол работы агента (оптимизация под контекст 120k)
 
 Чтобы не переполнять контекстное окно и сохранять высокую скорость работы (prefill):
+
 1. **Точечное чтение файлов:** Не загружай крупные файлы целиком. Сначала ищи нужные символы/строки через поиск (`grep` / `rg`) и читай только релевантные диапазоны строк.
 2. **Жёсткие исключения при сканировании:** Никогда не читай и не индексируй:
    - `backup_*.sql` (дампы БД)
@@ -68,21 +70,21 @@
 
 В путях ниже НЕ ставить `@`: префикс `@` в QWEN.md означает эager-импорт файла в контекст каждой сессии, то есть обнуляет смысл выноса.
 
-| Что делаю (шаг) | Какой справочник открыть ДО правок |
-|---|---|
-| Структура репозитория, Next↔Django-прокси, `trailingSlash`, DRF-аутентификация/троттлинг, лайки/просмотры, i18n-фоллбеки | `docs/architecture.md` |
-| AI-модули и персоны, роутинг (`routing.py`, `routing_keywords`), анонсы передачи диалога, `seed_modules`, длинные ответы / «Продолжить» / маркер части | `docs/ai-chat.md` |
-| Фронтенд и TTS/STT: озвучка, `lib/ttsText.ts` / `lib/ttsChunker.ts`, язык речи, голоса модулей | `docs/tts-spec.md` |
-| Стрим чата: SSE-события, `views.py` (`event_stream`), `ChatWidget`-парсер, nginx/`Cache-Control`, 406/буферизация/таймауты | `docs/sse-streaming.md` |
-| RAG и pgvector, `DocumentEmbedding`/`LegalDocument`, RouterAI (LLM/эмбеддинги/TTS/STT), Context7, суточный бюджет | `docs/rag-routerai.md` |
-| ПДн и 152-ФЗ: `pii.py`, Redis-сессии, `CHAT_RETENTION_HOURS`, `DELETE /api/chat/session/`, страница `/privacy` | `docs/privacy-152.md` |
-| Пересборка/пересоздание контейнеров, `restart` vs `rebuild`, прогоны проверок, отладка по логам, `seed_portfolio` | `docs/dev-workflow.md` |
+| Что делаю (шаг)                                                                                                                                        | Какой справочник открыть ДО правок |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Структура репозитория, Next↔Django-прокси, `trailingSlash`, DRF-аутентификация/троттлинг, лайки/просмотры, i18n-фоллбеки                               | `docs/architecture.md`             |
+| AI-модули и персоны, роутинг (`routing.py`, `routing_keywords`), анонсы передачи диалога, `seed_modules`, длинные ответы / «Продолжить» / маркер части | `docs/ai-chat.md`                  |
+| Фронтенд и TTS/STT: озвучка, `lib/ttsText.ts` / `lib/ttsChunker.ts`, язык речи, голоса модулей                                                         | `docs/tts-spec.md`                 |
+| Стрим чата: SSE-события, `views.py` (`event_stream`), `ChatWidget`-парсер, nginx/`Cache-Control`, 406/буферизация/таймауты                             | `docs/sse-streaming.md`            |
+| RAG и pgvector, `DocumentEmbedding`/`LegalDocument`, RouterAI (LLM/эмбеддинги/TTS/STT), Context7, суточный бюджет                                      | `docs/rag-routerai.md`             |
+| ПДн и 152-ФЗ: `pii.py`, Redis-сессии, `CHAT_RETENTION_HOURS`, `DELETE /api/chat/session/`, страница `/privacy`                                         | `docs/privacy-152.md`              |
+| Пересборка/пересоздание контейнеров, `restart` vs `rebuild`, прогоны проверок, отладка по логам, `seed_portfolio`                                      | `docs/dev-workflow.md`             |
 
 При пересечении тем открывай несколько справочников, но только релевантные абзацы. Номера «Ловушка N» в справочниках — из исходного списка `QWEN.md` и совпадают между файлами.
 
 ## Краткая структура
 
-- `backend/apps/{core,projects,blog,analytics,ai_agent}` — `ai_agent/services/` (agent, routing, rag, router_ai, context7, session, pii, budget), `skills/SKILL_*.md`, `legal/`, `management/`, `tests/`; `backend/config/` — settings, urls, celery, middleware, throttling.
+- `backend/apps/{core,projects,blog,analytics,ai_agent}` — `ai_agent/services/` (agent, routing, rag, router*ai, context7, session, pii, budget), `skills/SKILL*\*.md`, `legal/`, `management/`, `tests/`; `backend/config/` — settings, urls, celery, middleware, throttling.
 - `frontend/` — `app/[locale]/` (главная, projects, blog, contacts, privacy, modules/[slug]), `components/` (ChatWidget, HudBottomGuard, Cityscape, AgentVideoCard, …), `lib/ttsText.ts` + `lib/ttsChunker.ts`, `i18n/`, `messages/{ru,en}.json`, `middleware.ts`, `next.config.js`.
 - `nginx/nginx.conf` — только prod; `docker-compose.yml` (prod) и `docker-compose.dev.yml` (dev, volume mounts).
 - Полное дерево с комментариями — `docs/architecture.md`.
@@ -148,4 +150,3 @@ docker compose -f docker-compose.dev.yml exec -T frontend npx tsc --noEmit
 - **Отладочный мусор убирать** после завершения задачи (временные логи, print/console.log, тестовые данные).
 - README — только актуальное состояние, простые таблицы «действие → результат», без сравнений со старым и без технических деталей.
 - Пользователь (Константин) может коммитить и править файлы параллельно в других терминалах — перечитывать файлы перед правками, не затирать чужие изменения.
-

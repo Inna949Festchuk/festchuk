@@ -127,7 +127,6 @@
       "Bash(.get)",
       "Bash(base *)",
       "Bash(break)",
-      "Bash(rm *)",
       "Bash(src *)",
       "Bash('/tmp/replay.py', *)",
       "Bash(start *)",
@@ -150,6 +149,10 @@
       "Bash(repr)",
       "Bash(del *)",
       "mcp__chrome-devtools__evaluate_script"
+    ],
+    "deny": [
+      "Bash(rm *)",
+      "Bash(sudo rm *)"
     ]
   },
   "$version": 4
